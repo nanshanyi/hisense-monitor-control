@@ -38,7 +38,13 @@
   } catch (e) {}
 
   const timers = {};
+  let localEpoch = 0;
   const $ = (id) => document.getElementById(id);
+
+  // 用户已产生本地改动：用于丢弃在此之前发起、之后才返回的过期探测结果
+  function noteLocalChange() {
+    localEpoch++;
+  }
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -118,6 +124,7 @@
     }
 
     range.addEventListener("input", () => {
+      noteLocalChange();
       const v = Number(range.value);
       val.textContent = String(v);
       applyFill(range, v, c.max);
@@ -157,6 +164,7 @@
     b.addEventListener("click", async () => {
       const m = S.controls.mute;
       if (!m) return;
+      noteLocalChange();
       const next = m.value === MUTE_ON ? MUTE_OFF : MUTE_ON;
       const r = await call({ id: "mute", value: next });
       if (r && r.ok) {
@@ -300,6 +308,7 @@
   }
 
   async function setColorTemp(v) {
+    noteLocalChange();
     const r = await call({ id: "color_temp", value: v });
     if (!(r && r.ok)) {
       toast((r && r.error) || "切换色温失败", true);
@@ -598,6 +607,7 @@
   async function refresh(showSpinner) {
     if (busy) return;
     busy = true;
+    const epoch = localEpoch;
     const btn = $("refreshBtn");
     if (showSpinner) btn.classList.add("spin");
     let p;
@@ -608,6 +618,10 @@
     }
     busy = false;
     lastRefresh = Date.now();
+    btn.classList.remove("spin");
+    // 探测期间用户已经拖动/点击过控件：这次结果可能是改动前的旧值，丢弃，
+    // 避免把正在拖动的滑杆数字重置回探测时的读数
+    if (epoch !== localEpoch) return;
     S.ok = !!(p && p.ok);
     S.stateTitle = "";
     S.display = (p && p.display) || "";
@@ -615,7 +629,6 @@
     S.input_label = (p && p.input_label) || "";
     S.controls = (p && p.controls) || {};
     S.status = (p && p.status) || {};
-    btn.classList.remove("spin");
     render();
   }
 
@@ -767,6 +780,7 @@
 
     const kelvin = $("kelvinSlider");
     kelvin.addEventListener("input", () => {
+      noteLocalChange();
       const k = Number(kelvin.value);
       $("kelvinVal").textContent = k + "K";
       applyKelvinFill(kelvin, k);

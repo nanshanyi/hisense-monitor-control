@@ -75,7 +75,7 @@ async function panel(status, options = {}) {
         : name === "install_update" ? options.installUpdate && options.installUpdate(args)
         : name === "autostart_status" ? options.autostart || false
         : name === "set_autostart" ? options.setAutostart ? options.setAutostart(args) : args.enabled
-        : name === "probe" ? probe
+        : name === "probe" ? (options.probeImpl ? options.probeImpl() : probe)
         : name === "set_value" && options.setValue ? options.setValue(args) : [] } },
     setInterval: (callback, delay) => { intervals.push({ callback, delay }); },
     addEventListener: (name, callback) => { (windowListeners[name] ||= []).push(callback); },
@@ -400,6 +400,47 @@ test("switches each input with one click and keeps the current input disabled", 
     assert.equal(p.text("stateMsg").includes("重新扫描"), true);
     assert.equal(p.elements.mainArea.classList.contains("hidden"), true);
   }
+});
+
+test("does not overwrite a slider dragged while a focus refresh is in flight", async () => {
+  const writes = [];
+  let time = 1000000;
+  let probeCalls = 0;
+  let releaseProbe;
+  let notifyProbe;
+  const probeStarted = new Promise((resolve) => { notifyProbe = resolve; });
+  const pendingProbe = new Promise((resolve) => { releaseProbe = resolve; });
+  const controls = () => ({ luminance: { value: 80, max: 100 } });
+  const p = await panel({}, {
+    clock: { now: () => time },
+    controls: controls(),
+    probeImpl: () => {
+      probeCalls++;
+      if (probeCalls === 1) return { ok: true, display: "27G7S-PRO", controls: controls(), status: {} };
+      notifyProbe();
+      return pendingProbe;
+    },
+    setValue: (args) => { writes.push(args); return { ok: true, value: args.value }; },
+  });
+  // 距上次刷新超过 3 秒后窗口聚焦：发起一次探测但暂不返回
+  time += 4000;
+  p.windowListeners.focus[0]();
+  await probeStarted;
+  // 探测进行中用户拖动亮度
+  const row = p.elements.fastControls.children[0];
+  const slider = row.children.find((c) => c.type === "range");
+  slider.value = "30";
+  slider.listeners.input();
+  releaseProbe({ ok: true, display: "27G7S-PRO", controls: controls(), status: {} });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const currentRow = p.elements.fastControls.children[0];
+  const currentSlider = currentRow.children.find((c) => c.type === "range");
+  const shown = currentRow.children.find((c) => c.classList.contains("slider-val"));
+  assert.equal(currentSlider.value, "30");
+  assert.equal(shown.textContent, "30");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].id, "luminance");
+  assert.equal(writes[0].value, 30);
 });
 
 test("does not imply HDR is off when display status is unavailable", async () => {
